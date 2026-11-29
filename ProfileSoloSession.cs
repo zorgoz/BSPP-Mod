@@ -301,6 +301,19 @@ namespace ProfilesMod
             setter.Invoke(solo, new object[] { _view, ViewController.AnimationType.None });
         }
 
+        internal static void ClearSongSelection()
+        {
+            if (!_active || _solo == null || _view == null)
+                return;
+            var key = default(BeatmapKey);
+            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
+                _solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
+            if (_solo.topViewController == navigation && navigation != null)
+                ShowPanel(_solo, in key);
+            else
+                _view.SetData(in key);
+        }
+
         internal static void ShowPlaylistError(string message)
         {
             if (_view != null)
@@ -387,8 +400,12 @@ namespace ProfilesMod
                     Plugin.Log.Error("Cannot refresh profile stats: Solo's level selection is unavailable.");
                     return;
                 }
-                var key = navigation.beatmapKey;
-                view.SetData(in key);
+                var current = navigation.beatmapKey;
+                var key = ProfilePlaylistFilter.SelectedSongKey(navigation, in current);
+                if (solo.topViewController == navigation)
+                    ProfileSoloSession.ShowPanel(solo, in key);
+                else
+                    view.SetData(in key);
             }
         }
     }

@@ -24,6 +24,65 @@ namespace ProfilesMod
         private static bool _hasPendingSelection;
         private static BeatmapLevel _pendingSelection;
 
+        private static LevelCollectionTableView GetProfileTable(LevelSelectionNavigationController navigation)
+        {
+            var collection = ProfileFlowCoordinator.ReadDependency<LevelCollectionNavigationController>(
+                navigation, typeof(LevelSelectionNavigationController), "_levelCollectionNavigationController");
+            var view = ProfileFlowCoordinator.ReadDependency<LevelCollectionViewController>(
+                collection, typeof(LevelCollectionNavigationController), "_levelCollectionViewController");
+            return ProfileFlowCoordinator.ReadDependency<LevelCollectionTableView>(
+                view, typeof(LevelCollectionViewController), "_levelCollectionTableView");
+        }
+
+        internal static bool IsProfileTable(LevelCollectionTableView table)
+        {
+            var solo = ProfileSoloSession.ActiveSolo;
+            if (solo == null || table == null)
+                return false;
+            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
+                solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
+            return GetProfileTable(navigation) == table;
+        }
+
+        internal static bool IsProfileNativeTable(TableView table)
+        {
+            var solo = ProfileSoloSession.ActiveSolo;
+            if (solo == null || table == null)
+                return false;
+            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
+                solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
+            var collectionTable = GetProfileTable(navigation);
+            return collectionTable != null && ProfileFlowCoordinator.ReadDependency<TableView>(
+                collectionTable, typeof(LevelCollectionTableView), "_tableView") == table;
+        }
+
+        internal static BeatmapKey SelectedSongKey(LevelSelectionNavigationController navigation, in BeatmapKey key)
+        {
+            var table = GetProfileTable(navigation);
+            if (table == null)
+                throw new InvalidOperationException("The native song selection table is unavailable.");
+            var rowField = AccessTools.Field(typeof(LevelCollectionTableView), "_selectedRow");
+            var headerField = AccessTools.Field(typeof(LevelCollectionTableView), "_showLevelPackHeader");
+            var levelsField = AccessTools.Field(typeof(LevelCollectionTableView), "_beatmapLevels");
+            var nativeTableField = AccessTools.Field(typeof(LevelCollectionTableView), "_tableView");
+            var selectedField = AccessTools.Field(typeof(TableView), "_selectedCellIdxs");
+            if (rowField == null || headerField == null || levelsField == null ||
+                nativeTableField == null || selectedField == null)
+                throw new MissingFieldException("The native song table selection fields are unavailable.");
+
+            var row = (int)rowField.GetValue(table);
+            var levels = levelsField.GetValue(table) as IReadOnlyList<BeatmapLevel>;
+            var nativeTable = nativeTableField.GetValue(table) as TableView;
+            var selected = nativeTable == null ? null : selectedField.GetValue(nativeTable) as HashSet<int>;
+            if (nativeTable == null || selected == null)
+                throw new InvalidOperationException("The native song table selection is unavailable.");
+            var index = row - ((bool)headerField.GetValue(table) ? 1 : 0);
+            if (row < 0 || !selected.Contains(row) || levels == null || index < 0 ||
+                index >= levels.Count || levels[index] == null || key.levelId != levels[index].levelID)
+                return default(BeatmapKey);
+            return key;
+        }
+
         internal static bool IsProfileCollection(LevelCollectionNavigationController collection)
         {
             var solo = ProfileSoloSession.ActiveSolo;
@@ -214,10 +273,15 @@ namespace ProfilesMod
         private static bool Prefix(SinglePlayerLevelSelectionFlowCoordinator __instance, in BeatmapKey beatmapKey)
         {
             var solo = __instance as SoloFreePlayFlowCoordinator;
-            if (solo == null || ProfileSoloSession.PlayerFor(solo) == null || beatmapKey != default(BeatmapKey))
+            if (solo == null || ProfileSoloSession.PlayerFor(solo) == null)
                 return true;
 
-            ProfileSoloSession.ShowPanel(solo, in beatmapKey);
+            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
+                solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
+            var selected = ProfilePlaylistFilter.SelectedSongKey(navigation, in beatmapKey);
+            if (selected != default(BeatmapKey))
+                return true;
+            ProfileSoloSession.ShowPanel(solo, in selected);
             return false;
         }
     }
@@ -232,9 +296,10 @@ namespace ProfilesMod
                 return;
             var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
                 solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
-            if (navigation == newViewController && navigation.beatmapKey == default(BeatmapKey))
+            if (navigation != null && navigation == newViewController)
             {
-                var key = default(BeatmapKey);
+                var current = navigation.beatmapKey;
+                var key = ProfilePlaylistFilter.SelectedSongKey(navigation, in current);
                 ProfileSoloSession.ShowPanel(solo, in key);
             }
         }
@@ -249,12 +314,42 @@ namespace ProfilesMod
                     return;
                 var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
                     solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
-                if (navigation != null && navigation.beatmapKey == default(BeatmapKey))
+                if (navigation != null && solo.topViewController == navigation)
                 {
-                    var key = default(BeatmapKey);
+                    var current = navigation.beatmapKey;
+                    var key = ProfilePlaylistFilter.SelectedSongKey(navigation, in current);
                     ProfileSoloSession.ShowPanel(solo, in key);
                 }
             }
+
+        }
+    }
+
+    [HarmonyPatch(typeof(LevelCollectionTableView), nameof(LevelCollectionTableView.ClearSelection))]
+    internal static class ProfileSongTableClearPatch
+    {
+        internal static void Clear(LevelCollectionTableView table)
+        {
+            if (ProfilePlaylistFilter.IsProfileTable(table))
+                ProfileSoloSession.ClearSongSelection();
+        }
+
+        private static void Postfix(LevelCollectionTableView __instance) => Clear(__instance);
+    }
+
+    [HarmonyPatch(typeof(LevelCollectionTableView), nameof(LevelCollectionTableView.SelectLevelPackHeaderCell))]
+    internal static class ProfileSongTableHeaderPatch
+    {
+        private static void Postfix(LevelCollectionTableView __instance) => ProfileSongTableClearPatch.Clear(__instance);
+    }
+
+    [HarmonyPatch(typeof(TableView), nameof(TableView.ClearSelection))]
+    internal static class ProfileNativeTableClearPatch
+    {
+        private static void Postfix(TableView __instance)
+        {
+            if (ProfilePlaylistFilter.IsProfileNativeTable(__instance))
+                ProfileSoloSession.ClearSongSelection();
         }
     }
 }
