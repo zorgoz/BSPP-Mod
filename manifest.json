@@ -5,7 +5,7 @@
   "gameVersion": "1.46.0",
   "id": "PlayerProfiles",
   "name": "Player Profiles",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "dependsOn": {
     "BSIPA": "^4.3.7"
   },

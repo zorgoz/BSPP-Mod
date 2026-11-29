@@ -279,7 +279,7 @@ namespace ProfilesMod
             var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
                 solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
             var selected = ProfilePlaylistFilter.SelectedSongKey(navigation, in beatmapKey);
-            if (selected != default(BeatmapKey))
+            if (selected != default(BeatmapKey) && ProfileSoloSession.IsSongListCurrent(solo))
                 return true;
             ProfileSoloSession.ShowPanel(solo, in selected);
             return false;
@@ -289,6 +289,13 @@ namespace ProfilesMod
     [HarmonyPatch(typeof(SinglePlayerLevelSelectionFlowCoordinator), "LevelSelectionFlowCoordinatorTopViewControllerWillChange")]
     internal static class ProfileRootScreenPatch
     {
+        private static void Prefix(SinglePlayerLevelSelectionFlowCoordinator __instance, ViewController newViewController)
+        {
+            var solo = __instance as SoloFreePlayFlowCoordinator;
+            if (solo != null)
+                ProfileSoloSession.SetSongListTarget(solo, newViewController);
+        }
+
         private static void Postfix(SinglePlayerLevelSelectionFlowCoordinator __instance, ViewController newViewController)
         {
             var solo = __instance as SoloFreePlayFlowCoordinator;
@@ -300,7 +307,7 @@ namespace ProfilesMod
             {
                 var current = navigation.beatmapKey;
                 var key = ProfilePlaylistFilter.SelectedSongKey(navigation, in current);
-                ProfileSoloSession.ShowPanel(solo, in key);
+                ProfileSoloSession.ShowPanel(solo, in key, enteringSongList: true);
             }
         }
 

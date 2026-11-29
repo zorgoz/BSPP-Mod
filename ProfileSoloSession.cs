@@ -18,6 +18,7 @@ namespace ProfilesMod
         private static ProfileLeaderboardViewController _view;
         private static bool _pending;
         private static bool _active;
+        private static bool _songListTarget;
         private static DiContainer _container;
         private static string _playlistName;
         private static HiddenControls _categoryControls;
@@ -142,6 +143,7 @@ namespace ProfilesMod
             {
                 _pending = false;
                 _active = true;
+                _songListTarget = true;
                 return true;
             }
             Clear();
@@ -193,6 +195,7 @@ namespace ProfilesMod
             _prompt = null;
             _pending = false;
             _active = false;
+            _songListTarget = false;
         }
 
         internal static string MainTitle => _playlistName == null
@@ -290,11 +293,32 @@ namespace ProfilesMod
             return false;
         }
 
-        internal static void ShowPanel(SoloFreePlayFlowCoordinator solo, in BeatmapKey key)
+        internal static void SetSongListTarget(SoloFreePlayFlowCoordinator solo, ViewController target)
+        {
+            if (PlayerFor(solo) == null)
+                return;
+            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
+                solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
+            _songListTarget = navigation != null && target == navigation;
+        }
+
+        internal static bool IsSongListCurrent(SoloFreePlayFlowCoordinator solo)
+        {
+            if (PlayerFor(solo) == null || !_songListTarget)
+                return false;
+            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
+                solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
+            return navigation != null && solo.topViewController == navigation;
+        }
+
+        internal static void ShowPanel(SoloFreePlayFlowCoordinator solo, in BeatmapKey key,
+            bool enteringSongList = false)
         {
             if (PlayerFor(solo) == null || _view == null)
                 return;
             _view.SetData(in key);
+            if (!IsSongListCurrent(solo) && !(enteringSongList && _songListTarget))
+                return;
             var setter = AccessTools.Method(typeof(FlowCoordinator), "SetRightScreenViewController");
             if (setter == null)
                 throw new MissingMethodException("FlowCoordinator.SetRightScreenViewController");
@@ -306,12 +330,7 @@ namespace ProfilesMod
             if (!_active || _solo == null || _view == null)
                 return;
             var key = default(BeatmapKey);
-            var navigation = ProfileFlowCoordinator.ReadDependency<LevelSelectionNavigationController>(
-                _solo, typeof(LevelSelectionFlowCoordinator), "levelSelectionNavigationController");
-            if (_solo.topViewController == navigation && navigation != null)
-                ShowPanel(_solo, in key);
-            else
-                _view.SetData(in key);
+            ShowPanel(_solo, in key);
         }
 
         internal static void ShowPlaylistError(string message)
